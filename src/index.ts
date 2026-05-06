@@ -3,129 +3,112 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { readFileSync, writeFileSync } from "node:fs";
+import { resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const DATA_PATH = resolve(__dirname, "..", "data", "features.json");
+
+// --- Feature Flag Data Store (file-backed) ---
+
+interface Feature {
+  name: string;
+  description: string;
+  status: "Enabled" | "Disabled" | "Testing" | "Shadow";
+  traffic_percentage: number;
+  last_modified: string;
+  targeted_segments: string[];
+  rollout_strategy: string;
+  dependencies?: string[];
+}
+
+type FeaturesDB = Record<string, Feature>;
+
+function loadFeatures(): FeaturesDB {
+  const raw = readFileSync(DATA_PATH, "utf-8");
+  return JSON.parse(raw) as FeaturesDB;
+}
+
+function saveFeatures(db: FeaturesDB): void {
+  writeFileSync(DATA_PATH, JSON.stringify(db, null, 2) + "\n", "utf-8");
+}
+
+function nowDate(): string {
+  return new Date().toISOString().split("T")[0]!;
+}
+
+function resolveDependencies(
+  db: FeaturesDB,
+  feature: Feature
+): Array<{ key: string; name: string; status: string }> {
+  if (!feature.dependencies) return [];
+  return feature.dependencies.map((dep) => {
+    const depFeature = db[dep];
+    return {
+      key: dep,
+      name: depFeature ? depFeature.name : dep,
+      status: depFeature ? depFeature.status : "Unknown",
+    };
+  });
+}
+
+// --- Server ---
 
 const server = new McpServer({
   name: "proshop-mern-mcp",
   version: "1.0.0",
 });
 
-// --- Feature Flag Data Store (in-memory) ---
-
-interface Feature {
-  name: string;
-  status: "Enabled" | "Disabled" | "Shadow";
-  traffic_percentage: number;
-  last_modified: string;
-  depends_on: string[];
-}
-
-const features: Map<string, Feature> = new Map([
-  [
-    "checkout_v2",
-    {
-      name: "checkout_v2",
-      status: "Enabled",
-      traffic_percentage: 80,
-      last_modified: "2026-05-01T10:00:00Z",
-      depends_on: ["payment_gateway", "cart_service"],
-    },
-  ],
-  [
-    "payment_gateway",
-    {
-      name: "payment_gateway",
-      status: "Enabled",
-      traffic_percentage: 100,
-      last_modified: "2026-04-20T08:00:00Z",
-      depends_on: [],
-    },
-  ],
-  [
-    "cart_service",
-    {
-      name: "cart_service",
-      status: "Enabled",
-      traffic_percentage: 100,
-      last_modified: "2026-04-15T12:00:00Z",
-      depends_on: [],
-    },
-  ],
-  [
-    "dark_mode",
-    {
-      name: "dark_mode",
-      status: "Disabled",
-      traffic_percentage: 0,
-      last_modified: "2026-03-10T09:00:00Z",
-      depends_on: ["theme_engine"],
-    },
-  ],
-  [
-    "theme_engine",
-    {
-      name: "theme_engine",
-      status: "Disabled",
-      traffic_percentage: 0,
-      last_modified: "2026-03-01T11:00:00Z",
-      depends_on: [],
-    },
-  ],
-]);
-
-function nowISO(): string {
-  return new Date().toISOString();
-}
-
-function resolveDependencies(feature: Feature): Array<{ name: string; status: string }> {
-  return feature.depends_on.map((dep) => {
-    const depFeature = features.get(dep);
-    return { name: dep, status: depFeature ? depFeature.status : "Unknown" };
-  });
-}
-
 // --- Tools ---
 
 server.tool(
   "get_feature_info",
   [
-    "Retrieve full metadata for a feature flag including status, traffic percentage, last modification timestamp, and dependency states.",
+    "Retrieve full metadata for a feature flag including status, traffic percentage, last modification date, and dependency states.",
     "",
     "WHEN TO USE: Call this tool when the user asks about a specific feature's current configuration, rollout progress, or dependency chain.",
     "WHEN NOT TO USE: Do not use this to change feature state — use set_feature_state or adjust_traffic_rollout instead.",
     "",
-    "INPUT: feature_name — exact feature identifier (snake_case string).",
-    "OUTPUT: JSON object with fields: name, status, traffic_percentage, last_modified, depends_on (array of {name, status}).",
+    "INPUT: feature_name — exact feature key (snake_case string matching a key in features.json).",
+    "OUTPUT: JSON object with fields: key, name, description, status, traffic_percentage, last_modified, targeted_segments, rollout_strategy, depends_on (array of {key, name, status}).",
     "",
     "Examples:",
     '  { "feature_name": "checkout_v2" }',
+    '  { "feature_name": "semantic_search" }',
     '  { "feature_name": "dark_mode" }',
-    '  { "feature_name": "payment_gateway" }',
   ].join("\n"),
   {
     feature_name: z
       .string()
-      .describe("Exact feature flag identifier in snake_case, e.g. 'checkout_v2'"),
+      .describe("Exact feature key in snake_case as it appears in features.json, e.g. 'search_v2'"),
   },
   async ({ feature_name }) => {
-    const feature = features.get(feature_name);
+    const db = loadFeatures();
+    const feature = db[feature_name];
+
     if (!feature) {
       return {
         isError: true,
         content: [
           {
             type: "text",
-            text: `Feature '${feature_name}' not found. Available features: ${[...features.keys()].join(", ")}. Verify the name and retry.`,
+            text: `Feature '${feature_name}' not found. Available features: ${Object.keys(db).join(", ")}. Verify the key and retry.`,
           },
         ],
       };
     }
 
     const result = {
+      key: feature_name,
       name: feature.name,
+      description: feature.description,
       status: feature.status,
       traffic_percentage: feature.traffic_percentage,
       last_modified: feature.last_modified,
-      depends_on: resolveDependencies(feature),
+      targeted_segments: feature.targeted_segments,
+      rollout_strategy: feature.rollout_strategy,
+      depends_on: resolveDependencies(db, feature),
     };
 
     return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
@@ -135,47 +118,49 @@ server.tool(
 server.tool(
   "set_feature_state",
   [
-    "Change the status of a feature flag to Enabled, Disabled, or Shadow.",
+    "Change the status of a feature flag to Enabled, Disabled, Testing, or Shadow.",
     "",
-    "WHEN TO USE: Call this tool when the user explicitly requests enabling, disabling, or shadowing a feature.",
+    "WHEN TO USE: Call this tool when the user explicitly requests enabling, disabling, or changing the rollout phase of a feature.",
     "WHEN NOT TO USE: Do not use this to adjust traffic percentage — use adjust_traffic_rollout for that. Do not use this for read-only queries — use get_feature_info.",
     "",
-    "You MUST NOT set state to 'Enabled' if any dependency is in 'Disabled' status. The server will reject the request with an error listing the blocking dependencies.",
+    "You MUST NOT set state to 'Enabled' if any dependency has status 'Disabled'. The server will reject the request with an error listing the blocking dependencies.",
     "",
-    "INPUT: feature_name (string), state ('Enabled' | 'Disabled' | 'Shadow').",
-    "OUTPUT: JSON with final state and dependency list.",
+    "INPUT: feature_name (string), state ('Enabled' | 'Disabled' | 'Testing' | 'Shadow').",
+    "OUTPUT: JSON with final state, traffic_percentage, last_modified, and dependency list.",
     "",
     "Examples:",
-    '  { "feature_name": "dark_mode", "state": "Enabled" }  → rejected if theme_engine is Disabled',
-    '  { "feature_name": "checkout_v2", "state": "Disabled" }',
-    '  { "feature_name": "payment_gateway", "state": "Shadow" }',
+    '  { "feature_name": "semantic_search", "state": "Enabled" }  → rejected if search_v2 is Disabled',
+    '  { "feature_name": "dark_mode", "state": "Disabled" }',
+    '  { "feature_name": "stripe_alternative", "state": "Enabled" }',
   ].join("\n"),
   {
     feature_name: z
       .string()
-      .describe("Exact feature flag identifier in snake_case"),
+      .describe("Exact feature key in snake_case"),
     state: z
-      .enum(["Enabled", "Disabled", "Shadow"])
-      .describe("Target state. You MUST ensure dependencies are Enabled before setting 'Enabled'."),
+      .enum(["Enabled", "Disabled", "Testing", "Shadow"])
+      .describe("Target state. You MUST ensure all dependencies are not Disabled before setting 'Enabled'."),
   },
   async ({ feature_name, state }) => {
-    const feature = features.get(feature_name);
+    const db = loadFeatures();
+    const feature = db[feature_name];
+
     if (!feature) {
       return {
         isError: true,
         content: [
           {
             type: "text",
-            text: `Feature '${feature_name}' not found. Available features: ${[...features.keys()].join(", ")}. Verify the name and retry.`,
+            text: `Feature '${feature_name}' not found. Available features: ${Object.keys(db).join(", ")}. Verify the key and retry.`,
           },
         ],
       };
     }
 
     // Dependency validation: cannot enable if any dependency is Disabled
-    if (state === "Enabled") {
-      const disabledDeps = feature.depends_on.filter((dep) => {
-        const d = features.get(dep);
+    if (state === "Enabled" && feature.dependencies) {
+      const disabledDeps = feature.dependencies.filter((dep) => {
+        const d = db[dep];
         return !d || d.status === "Disabled";
       });
 
@@ -193,19 +178,22 @@ server.tool(
     }
 
     feature.status = state;
-    feature.last_modified = nowISO();
+    feature.last_modified = nowDate();
 
     // If disabling, also reset traffic to 0
     if (state === "Disabled") {
       feature.traffic_percentage = 0;
     }
 
+    saveFeatures(db);
+
     const result = {
+      key: feature_name,
       name: feature.name,
       status: feature.status,
       traffic_percentage: feature.traffic_percentage,
       last_modified: feature.last_modified,
-      depends_on: resolveDependencies(feature),
+      depends_on: resolveDependencies(db, feature),
     };
 
     return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
@@ -226,14 +214,14 @@ server.tool(
     "OUTPUT: JSON with updated traffic_percentage, status, and last_modified.",
     "",
     "Examples:",
-    '  { "feature_name": "checkout_v2", "percentage": 50 }  → gradual rollout',
-    '  { "feature_name": "checkout_v2", "percentage": 0 }   → pause traffic',
-    '  { "feature_name": "dark_mode", "percentage": 10 }    → rejected if Disabled',
+    '  { "feature_name": "search_v2", "percentage": 50 }    → gradual rollout',
+    '  { "feature_name": "cart_redesign", "percentage": 0 }  → pause traffic',
+    '  { "feature_name": "apple_pay", "percentage": 10 }     → rejected if Disabled',
   ].join("\n"),
   {
     feature_name: z
       .string()
-      .describe("Exact feature flag identifier in snake_case"),
+      .describe("Exact feature key in snake_case"),
     percentage: z
       .number()
       .int()
@@ -242,14 +230,16 @@ server.tool(
       .describe("Traffic rollout percentage (0–100). You MUST NOT set > 0 when feature is Disabled."),
   },
   async ({ feature_name, percentage }) => {
-    const feature = features.get(feature_name);
+    const db = loadFeatures();
+    const feature = db[feature_name];
+
     if (!feature) {
       return {
         isError: true,
         content: [
           {
             type: "text",
-            text: `Feature '${feature_name}' not found. Available features: ${[...features.keys()].join(", ")}. Verify the name and retry.`,
+            text: `Feature '${feature_name}' not found. Available features: ${Object.keys(db).join(", ")}. Verify the key and retry.`,
           },
         ],
       };
@@ -269,14 +259,17 @@ server.tool(
     }
 
     feature.traffic_percentage = percentage;
-    feature.last_modified = nowISO();
+    feature.last_modified = nowDate();
+
+    saveFeatures(db);
 
     const result = {
+      key: feature_name,
       name: feature.name,
       status: feature.status,
       traffic_percentage: feature.traffic_percentage,
       last_modified: feature.last_modified,
-      depends_on: resolveDependencies(feature),
+      depends_on: resolveDependencies(db, feature),
     };
 
     return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
