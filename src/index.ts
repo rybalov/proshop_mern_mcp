@@ -13,7 +13,7 @@ const server = new McpServer({
 
 server.tool(
   "ping",
-  "Проверка доступности сервера",
+  "Health check — returns pong",
   {},
   async () => ({
     content: [{ type: "text", text: "pong" }],
@@ -22,8 +22,8 @@ server.tool(
 
 server.tool(
   "echo",
-  "Возвращает переданное сообщение",
-  { message: z.string().describe("Сообщение для эхо") },
+  "Returns the provided message back",
+  { message: z.string().describe("Message to echo") },
   async ({ message }) => ({
     content: [{ type: "text", text: message }],
   })

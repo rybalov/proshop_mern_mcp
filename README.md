@@ -1,50 +1,50 @@
 # ProShop MERN MCP Server
 
-MCP-сервер (Model Context Protocol) для проекта ProShop MERN.
+Model Context Protocol (MCP) server for the ProShop MERN project.
 
-## Техническое решение
+## Technical Overview
 
-### Стек
+### Stack
 
-| Компонент | Технология | Назначение |
-|-----------|-----------|------------|
-| Runtime | Node.js 20+ | Среда выполнения |
-| Язык | TypeScript 5 | Типизация и компиляция |
-| MCP SDK | `@modelcontextprotocol/sdk` | Реализация протокола MCP |
-| Валидация | Zod | Описание и валидация схем инструментов |
-| Транспорт | stdio | Коммуникация с MCP-клиентом |
+| Component | Technology | Purpose |
+|-----------|-----------|---------|
+| Runtime | Node.js 20+ | Execution environment |
+| Language | TypeScript 5 | Type safety and compilation |
+| MCP SDK | `@modelcontextprotocol/sdk` | MCP protocol implementation |
+| Validation | Zod | Tool parameter schema definition and validation |
+| Transport | stdio | Communication with MCP clients |
 
-### Архитектура
+### Architecture
 
 ```
 src/
-└── index.ts          # Точка входа: создание сервера, регистрация tools/resources
+└── index.ts          # Entry point: server creation, tool/resource registration
 ```
 
-Сервер использует **stdio-транспорт** — клиент (например, Claude Desktop, Copilot CLI) запускает процесс и общается с ним через stdin/stdout по протоколу JSON-RPC.
+The server uses **stdio transport** — the client (e.g. Claude Desktop, Copilot CLI) spawns the process and communicates via stdin/stdout using JSON-RPC.
 
-### Текущие возможности (заглушки)
+### Current Capabilities (stubs)
 
-- **Tool `ping`** — health-check, возвращает `"pong"`
-- **Tool `echo`** — возвращает переданное сообщение (демонстрация Zod-валидации параметров)
-- **Resource `server://status`** — JSON со статусом и uptime сервера
+- **Tool `ping`** — health check, returns `"pong"`
+- **Tool `echo`** — returns the provided message (demonstrates Zod parameter validation)
+- **Resource `server://status`** — JSON with server status and uptime
 
-### Запуск
+### Usage
 
 ```bash
-# Разработка (tsx, hot-reload не требуется)
+# Development
 npm run dev
 
-# Сборка
+# Build
 npm run build
 
-# Продакшн
+# Production
 npm start
 ```
 
-### Подключение к MCP-клиенту
+### Connecting to an MCP Client
 
-Пример конфигурации для Claude Desktop (`claude_desktop_config.json`):
+Example configuration for Claude Desktop (`claude_desktop_config.json`):
 
 ```json
 {
@@ -57,13 +57,13 @@ npm start
 }
 ```
 
-### Планы развития
+### Roadmap
 
-- [ ] Добавить реальные tools для работы с данными ProShop (продукты, заказы, пользователи)
-- [ ] Подключение к MongoDB через Mongoose
-- [ ] Добавить prompts для типовых сценариев
-- [ ] SSE/HTTP-транспорт как альтернатива stdio
+- [ ] Add real tools for ProShop data (products, orders, users)
+- [ ] Connect to MongoDB via Mongoose
+- [ ] Add prompts for common workflows
+- [ ] SSE/HTTP transport as an alternative to stdio
 
-## Лицензия
+## License
 
 ISC

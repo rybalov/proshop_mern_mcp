@@ -1,7 +1,7 @@
 {
   "name": "proshop_mern_mcp",
   "version": "1.0.0",
-  "description": "MCP-сервер для ProShop MERN",
+  "description": "MCP server for ProShop MERN",
   "main": "dist/index.js",
   "bin": "dist/index.js",
   "scripts": {
